@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>メゾサイクル フィットネスプランナー</title>
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 min-h-screen">
+<div class="max-w-2xl mx-auto p-4">
+  <h1 class="text-2xl font-bold text-center text-slate-800 mb-1">🏋️ メゾサイクル プランナー</h1>
+  <p class="text-center text-gray-500 text-sm mb-5">蓄積期・変換期・実現期の3フェーズ 週次管理</p>
+
+  <!-- Goal Date -->
+  <div class="bg-white rounded-2xl shadow p-5 mb-4">
+    <h2 class="font-bold text-gray-700 mb-3">🎯 目標日設定</h2>
+    <div class="flex gap-3 items-center flex-wrap">
+      <input type="date" id="goalDate" class="flex-1 border border-gray-300 rounded-xl px-3 py-2 text-gray-700" aria-label="目標日">
+      <button onclick="generatePlan()" class="bg-slate-700 hover:bg-slate-600 text-white px-5 py-2 rounded-xl font-bold transition" aria-label="プランを生成">プラン生成</button>
+    </div>
+    <p class="text-xs text-gray-400 mt-2">※目標日から逆算して蓄積期→変換期→実現期の各フェーズを自動設定します</p>
+  </div>
+
+  <!-- Phase Overview -->
+  <div id="phaseOverview" class="hidden bg-white rounded-2xl shadow p-5 mb-4">
+    <h2 class="font-bold text-gray-700 mb-3">📅 フェーズ概要</h2>
+    <div id="phaseCards" class="space-y-3"></div>
+  </div>
+
+  <!-- Weekly Input -->
+  <div id="weeklyInput" class="hidden bg-white rounded-2xl shadow p-5 mb-4">
+    <h2 class="font-bold text-gray-700 mb-3">📝 週次記録入力</h2>
+    <div class="flex gap-2 mb-4 flex-wrap">
+      <select id="weekSelect" class="flex-1 border border-gray-300 rounded-xl px-3 py-2 text-gray-700" aria-label="週を選択"></select>
+      <button onclick="saveWeek()" class="bg-green-600 hover:bg-green-700 text-white px-5 py-2 rounded-xl font-bold transition" aria-label="週次データを保存">保存</button>
+    </div>
+    <div class="grid grid-cols-2 gap-3">
+      <div>
+        <label class="text-sm font-semibold text-gray-700 block mb-1">胸 セット数</label>
+        <input type="number" id="chest" min="0" max="40" class="w-full border border-gray-200 rounded-xl px-3 py-2" value="12" aria-label="胸のセット数">
+      </div>
+      <div>
+        <label class="text-sm font-semibold text-gray-700 block mb-1">背中 セット数</label>
+        <input type="number" id="back" min="0" max="40" class="w-full border border-gray-200 rounded-xl px-3 py-2" value="14" aria-label="背中のセット数">
+      </div>
+      <div>
+        <label class="text-sm font-semibold text-gray-700 block mb-1">脚 セット数</label>
+        <input type="number" id="legs" min="0" max="40" class="w-full border border-gray-200 rounded-xl px-3 py-2" value="16" aria-label="脚のセット数">
+      </div>
+      <div>
+        <label class="text-sm font-semibold text-gray-700 block mb-1">肩・腕 セット数</label>
+        <input type="number" id="arms" min="0" max="40" class="w-full border border-gray-200 rounded-xl px-3 py-2" value="10" aria-label="肩・腕のセット数">
+      </div>
+      <div>
+        <label class="text-sm font-semibold text-gray-700 block mb-1">RPE（1-10）</label>
+        <input type="number" id="rpe" min="1" max="10" step="0.5" class="w-full border border-gray-200 rounded-xl px-3 py-2" value="7" aria-label="RPE">
+      </div>
+      <div class="flex items-end">
+        <label class="flex items-center gap-2 cursor-pointer">
+          <input type="checkbox" id="deload" class="accent-orange-500 w-4 h-4" aria-label="ディーロード週">
+          <span class="text-sm font-semibold text-gray-700">ディーロード週</span>
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <!-- Chart -->
+  <div id="chartSection" class="hidden bg-white rounded-2xl shadow p-5 mb-4">
+    <h2 class="font-bold text-gray-700 mb-3">📊 週次ボリュームチャート</h2>
+    <canvas id="chart" class="w-full" height="220" aria-label="週次ボリュームチャート"></canvas>
+  </div>
+
+  <!-- Export -->
+  <div id="exportSection" class="hidden">
+    <button onclick="exportSummary()" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white py-2 rounded-xl font-bold transition mb-4" aria-label="テキストサマリをエクスポート">📤 テキストサマリ出力</button>
+  </div>
+</div>
+
+<script>
+const PHASES = [
+  { name: '蓄積期', nameEn: 'accumulation', color: 'bg-blue-100 border-blue-400', textColor: 'text-blue-800', desc: 'ボリューム最大化・RPE 6-7', weeksRatio: 0.5, rpeTarget: '6-7', volRatio: 1.0 },
+  { name: '変換期', nameEn: 'transformation', color: 'bg-purple-100 border-purple-400', textColor: 'text-purple-800', desc: '強度増加・RPE 7-8', weeksRatio: 0.3, rpeTarget: '7-8', volRatio: 0.85 },
+  { name: '実現期', nameEn: 'realization', color: 'bg-red-100 border-red-400', textColor: 'text-red-800', desc: 'ピーク強度・RPE 8-9', weeksRatio: 0.2, rpeTarget: '8-9', volRatio: 0.7 },
+];
+
+let planData = { phases: [], weekData: {} };
+
+function generatePlan() {
+  const goalDate = document.getElementById('goalDate').value;
+  if (!goalDate) { alert('目標日を設定してください'); return; }
+  const goal = new Date(goalDate);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const diffDays = Math.ceil((goal - today) / (1000 * 60 * 60 * 24));
+  if (diffDays <= 7) { alert('目標日は少なくとも1週間以上先に設定してください'); return; }
+  const totalWeeks = Math.min(Math.floor(diffDays / 7), 24);
+
+  let weekStart = 1;
+  planData.phases = PHASES.map(ph => {
+    const weeks = Math.max(1, Math.round(totalWeeks * ph.weeksRatio));
+    const phase = { ...ph, startWeek: weekStart, endWeek: weekStart + weeks - 1, totalWeeks: weeks };
+    weekStart += weeks;
+    return phase;
+  });
+
+  // Auto-add deload suggestions (every 4th week)
+  planData.totalWeeks = planData.phases[planData.phases.length - 1].endWeek;
+  planData.goalDate = goalDate;
+
+  renderPhases();
+  renderWeekSelect();
+  loadWeekData(1);
+
+  document.getElementById('phaseOverview').classList.remove('hidden');
+  document.getElementById('weeklyInput').classList.remove('hidden');
+  document.getElementById('chartSection').classList.remove('hidden');
+  document.getElementById('exportSection').classList.remove('hidden');
+
+  drawChart();
+  saveToStorage();
+}
+
+function renderPhases() {
+  const el = document.getElementById('phaseCards');
+  el.innerHTML = '';
+  planData.phases.forEach(ph => {
+    const deloads = [];
+    for (let w = ph.startWeek; w <= ph.endWeek; w++) {
+      if (w % 4 === 0) deloads.push(w);
+    }
+    const div = document.createElement('div');
+    div.className = `border-l-4 ${ph.color} rounded-xl p-3`;
+    div.innerHTML = ` // xss-ok: 内部定数のみ・ユーザー入力なし
+      <div class="flex justify-between items-center">
+        <span class="font-bold ${ph.textColor}">${ph.name}</span>
+        <span class="text-xs text-gray-500">Week ${ph.startWeek}〜${ph.endWeek}（${ph.totalWeeks}週）</span>
+      </div>
+      <div class="text-sm text-gray-600 mt-1">${ph.desc}</div>
+      ${deloads.length > 0 ? `<div class="text-xs text-orange-600 mt-1">🔄 推奨ディーロード: ${deloads.map(w => `W${w}`).join(', ')}</div>` : ''}
+    `;
+    el.appendChild(div);
+  });
+}
+
+function renderWeekSelect() {
+  const sel = document.getElementById('weekSelect');
+  sel.innerHTML = '';
+  for (let w = 1; w <= planData.totalWeeks; w++) {
+    const phase = planData.phases.find(p => w >= p.startWeek && w <= p.endWeek);
+    const isDeload = w % 4 === 0;
+    const opt = document.createElement('option');
+    opt.value = w;
+    opt.textContent = `Week ${w} - ${phase ? phase.name : ''} ${isDeload ? '（推奨ディーロード）' : ''}`;
+    sel.appendChild(opt);
+  }
+  sel.addEventListener('change', function() { loadWeekData(parseInt(this.value)); });
+}
+
+function loadWeekData(week) {
+  const data = planData.weekData[week] || {};
+  document.getElementById('chest').value = data.chest ?? 12;
+  document.getElementById('back').value = data.back ?? 14;
+  document.getElementById('legs').value = data.legs ?? 16;
+  document.getElementById('arms').value = data.arms ?? 10;
+  document.getElementById('rpe').value = data.rpe ?? 7;
+  document.getElementById('deload').checked = data.deload ?? (week % 4 === 0);
+}
+
+function saveWeek() {
+  const week = parseInt(document.getElementById('weekSelect').value);
+  planData.weekData[week] = {
+    chest: parseInt(document.getElementById('chest').value) || 0,
+    back: parseInt(document.getElementById('back').value) || 0,
+    legs: parseInt(document.getElementById('legs').value) || 0,
+    arms: parseInt(document.getElementById('arms').value) || 0,
+    rpe: parseFloat(document.getElementById('rpe').value) || 7,
+    deload: document.getElementById('deload').checked,
+  };
+  saveToStorage();
+  drawChart();
+  alert(`Week ${week} を保存しました`);
+}
+
+function drawChart() {
+  if (!planData.totalWeeks) return;
+  const canvas = document.getElementById('chart');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.clientWidth;
+  canvas.width = W;
+  canvas.height = 220;
+  const H = 220;
+  const PAD = { top: 20, right: 15, bottom: 40, left: 45 };
+  const w = W - PAD.left - PAD.right;
+  const h = H - PAD.top - PAD.bottom;
+  ctx.clearRect(0, 0, W, H);
+
+  const weeks = Array.from({ length: planData.totalWeeks }, (_, i) => i + 1);
+  const volumes = weeks.map(wk => {
+    const data = planData.weekData[wk];
+    if (data) return (data.chest + data.back + data.legs + data.arms) * (data.deload ? 0.5 : 1);
+    return 0;
+  });
+  const maxVol = Math.max(...volumes, 1);
+
+  // Phase background
+  const phaseColors = { '蓄積期': 'rgba(59,130,246,0.08)', '変換期': 'rgba(147,51,234,0.08)', '実現期': 'rgba(239,68,68,0.08)' };
+  planData.phases.forEach(ph => {
+    const x1 = PAD.left + ((ph.startWeek - 1) / planData.totalWeeks) * w;
+    const x2 = PAD.left + (ph.endWeek / planData.totalWeeks) * w;
+    ctx.fillStyle = phaseColors[ph.name] || 'transparent';
+    ctx.fillRect(x1, PAD.top, x2 - x1, h);
+    ctx.fillStyle = '#6b7280';
+    ctx.font = '9px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(ph.name, (x1 + x2) / 2, PAD.top + 10);
+  });
+
+  // Grid
+  ctx.strokeStyle = '#e5e7eb';
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const y = PAD.top + (i / 4) * h;
+    ctx.beginPath(); ctx.moveTo(PAD.left, y); ctx.lineTo(PAD.left + w, y); ctx.stroke();
+    ctx.fillStyle = '#6b7280'; ctx.font = '10px sans-serif'; ctx.textAlign = 'right';
+    ctx.fillText(Math.round(maxVol * (4 - i) / 4), PAD.left - 4, y + 4);
+  }
+
+  // Bars
+  const bw = (w / weeks.length) * 0.7;
+  weeks.forEach((wk, i) => {
+    if (volumes[i] === 0) return;
+    const x = PAD.left + (i / weeks.length) * w + ((w / weeks.length) * 0.15);
+    const bh = (volumes[i] / maxVol) * h;
+    const y = PAD.top + h - bh;
+    const data = planData.weekData[wk];
+    ctx.fillStyle = data?.deload ? '#f97316' : '#3b82f6';
+    ctx.beginPath();
+    ctx.roundRect(x, y, bw, bh, 3);
+    ctx.fill();
+    // Week label
+    if (wk % 2 === 1 || weeks.length <= 10) {
+      ctx.fillStyle = '#6b7280'; ctx.font = '9px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText('W' + wk, x + bw / 2, H - 5);
+    }
+  });
+}
+
+function exportSummary() {
+  let text = `=== メゾサイクル トレーニングプラン ===\n目標日: ${planData.goalDate}\n総週数: ${planData.totalWeeks}週\n\n`;
+  planData.phases.forEach(ph => {
+    text += `【${ph.name}】Week ${ph.startWeek}〜${ph.endWeek}\n`;
+    for (let w = ph.startWeek; w <= ph.endWeek; w++) {
+      const data = planData.weekData[w];
+      if (data) {
+        const vol = data.chest + data.back + data.legs + data.arms;
+        text += `  Week ${w}: 胸${data.chest} 背${data.back} 脚${data.legs} 肩腕${data.arms} 合計${vol}セット RPE${data.rpe}${data.deload ? ' [ディーロード]' : ''}\n`;
+      } else {
+        text += `  Week ${w}: （未記録）\n`;
+      }
+    }
+    text += '\n';
+  });
+  const blob = new Blob([text], { type: 'text/plain' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'mesocycle-plan.txt';
+  a.click();
+}
+
+function saveToStorage() {
+  localStorage.setItem('mesocycle-plan', JSON.stringify(planData));
+}
+
+function loadFromStorage() {
+  const saved = localStorage.getItem('mesocycle-plan');
+  if (saved) {
+    planData = JSON.parse(saved);
+    if (planData.goalDate) {
+      document.getElementById('goalDate').value = planData.goalDate;
+      renderPhases();
+      renderWeekSelect();
+      loadWeekData(1);
+      document.getElementById('phaseOverview').classList.remove('hidden');
+      document.getElementById('weeklyInput').classList.remove('hidden');
+      document.getElementById('chartSection').classList.remove('hidden');
+      document.getElementById('exportSection').classList.remove('hidden');
+      drawChart();
+    }
+  }
+}
+
+loadFromStorage();
+
+// Set default goal date
+if (!document.getElementById('goalDate').value) {
+  const d = new Date();
+  d.setDate(d.getDate() + 84);
+  document.getElementById('goalDate').value = d.toISOString().split('T')[0];
+}
+</script>
+</body>
+</html>
